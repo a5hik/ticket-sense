@@ -34,6 +34,8 @@ uv run ticket-sense
 ```
 
 The service listens on `127.0.0.1:8000` by default. Set `HOST` or `PORT` to override the listener.
+Copy `.env.example` to `.env` to configure the provider key and optional model, prompt, or listener
+settings.
 
 ## API
 
@@ -45,5 +47,13 @@ The service listens on `127.0.0.1:8000` by default. Set `HOST` or `PORT` to over
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
+
+## Project structure
+
+The FastAPI adapter, configuration, ticket services, model client, and policy helpers are separated
+into small modules. The service layer uses dependency-injected classes (`TicketClassifier`,
+`TicketAgent`, and `TicketSenseService`) while deterministic policy helpers remain plain functions.
+See [the architecture and extension guide](docs/architecture.md) for the request flow and guidance
+on adapting this project as a template.

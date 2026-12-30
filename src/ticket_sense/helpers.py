@@ -376,6 +376,108 @@ def gate(result: AgentResult, intent: str | None = None) -> AgentResult:
     })
 
 
+def _policy_target(intent: str, order: dict[str, Any]) -> str:
+    status = order["status"]
+    days = order.get("days_since_delivery")
+    if intent == "track_order":
+        return "SHARE_STATUS"
+    if intent == "cancel_order":
+        if status in ("placed", "packed"):
+            return "CANCEL_ORDER"
+        if status == "shipped" or (status == "delivered" and days is not None and days <= 7):
+            return "OFFER_RETURN"
+        return "SHARE_STATUS" if status == "cancelled" else "ESCALATE"
+    if intent == "get_refund":
+        if order.get("refund") is not None:
+            return "SHARE_STATUS"
+        return "START_REFUND" if refund_allowed(order) else "ESCALATE"
+    if intent == "track_refund":
+        return "SHARE_STATUS"
+    return "ESCALATE"
+
+
+def resolve_agent_result(result: AgentResult, intent: str, ticket_text: str) -> AgentResult:
+    """Reconcile a model decision with the classified intent and observed order state."""
+    if result.needs_human and result.decided_by.startswith("fallback:"):
+        return result
+
+    match = re.search(r"KRT-\d{6}", ticket_text)
+    if not match:
+        return AgentResult(action="ASK_ORDER_ID", reply=ASK_ID_REPLY, decided_by="policy: order id required")
+
+    order_id = match.group(0)
+    lookup = next(
+        (
+            step for step in result.steps
+            if step.get("action") == "get_order"
+            and isinstance(step.get("observation"), dict)
+            and step["observation"].get("order_id") == order_id
+            and "error" not in step["observation"]
+        ),
+        None,
+    )
+    order = copy.deepcopy(lookup["observation"]) if lookup else get_order(order_id)
+    if "error" in order:
+        return AgentResult(action="ASK_ORDER_ID", reply=ASK_ID_REPLY, decided_by="policy: unknown order")
+
+    target = _policy_target(intent, order)
+    if not verify(result, intent) and result.action == target:
+        return result
+
+    steps = [{"action": "get_order", "arguments": {"order_id": order_id}, "observation": order}]
+    successful_cancel = next(
+        (
+            step for step in result.steps
+            if step.get("action") == "cancel_order"
+            and isinstance(step.get("observation"), dict)
+            and step["observation"].get("ok") is True
+        ),
+        None,
+    )
+    if target != "CANCEL_ORDER" and successful_cancel:
+        DB[order_id] = copy.deepcopy(ORDERS[order_id])
+
+    if target == "CANCEL_ORDER":
+        cancellation = successful_cancel["observation"] if successful_cancel else cancel_order(order_id)
+        steps.append({
+            "action": "cancel_order",
+            "arguments": {"order_id": order_id},
+            "observation": cancellation,
+        })
+        if not cancellation.get("ok"):
+            target = "ESCALATE"
+
+    if target == "ASK_ORDER_ID":
+        reply = ASK_ID_REPLY
+    elif target == "ESCALATE":
+        reply = HOLDING_REPLY
+    elif target == "CANCEL_ORDER":
+        reply = f"Your order {order_id} has been cancelled."
+    elif target == "OFFER_RETURN":
+        reply = f"Your order {order_id} is {order['status']}. You can request a return."
+    elif target == "START_REFUND":
+        reply = f"A refund of ₹{order['amount_inr']:,} is eligible for order {order_id}."
+    elif intent in ("get_refund", "track_refund") and order.get("refund"):
+        reply = f"Your refund for order {order_id} is {order['refund']['status']}."
+    elif intent in ("get_refund", "track_refund"):
+        reply = f"There is no refund on record for order {order_id}."
+    else:
+        reply = f"Your order {order_id} is {order['status']}."
+        if intent == "track_order" and order.get("eta"):
+            reply += f" The expected date is {order['eta']}."
+        elif intent == "track_order" and order.get("delivery_date"):
+            reply += f" It was delivered on {order['delivery_date']}."
+
+    return AgentResult(
+        action=target,
+        reply=reply,
+        steps=steps,
+        observations=[step["observation"] for step in steps],
+        needs_human=target == "ESCALATE",
+        decided_by="policy: order state verified",
+    )
+
+
 class TicketLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     intent: Literal[
@@ -463,7 +565,13 @@ FIRST_STEP = "Write the next step as one JSON object. If the ticket has an order
 NEXT_STEP = "Reply with one JSON object: a command or the final answer wrapped in final."
 
 
-def run_agent(ticket_text: str, model: str, max_steps: int = 6, call: Callable[..., Any] | None = None) -> AgentResult:
+def run_agent(
+    ticket_text: str,
+    model: str,
+    max_steps: int = 6,
+    call: Callable[..., Any] | None = None,
+    intent: str | None = None,
+) -> AgentResult:
     if call is None:
         try:
             from .llm import llm
@@ -474,7 +582,13 @@ def run_agent(ticket_text: str, model: str, max_steps: int = 6, call: Callable[.
 
     messages = [
         {"role": "system", "content": AGENT_RULES},
-        {"role": "user", "content": f"Customer ticket:\n{ticket_text}\n\n{FIRST_STEP}"},
+        {
+            "role": "user",
+            "content": (
+                f"Classified intent: {intent or 'unknown'}. Treat this intent as authoritative.\n"
+                f"Customer ticket:\n{ticket_text}\n\n{FIRST_STEP}"
+            ),
+        },
     ]
     steps: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
@@ -529,10 +643,15 @@ def run_agent(ticket_text: str, model: str, max_steps: int = 6, call: Callable[.
                         reply_text = ASK_ID_REPLY if action == "ASK_ORDER_ID" else str(final.get("reply", ""))
                         result = AgentResult(action=action, reply=reply_text, steps=steps,
                                              observations=observations, needs_human=(action == "ESCALATE"))
-                        return gate(result)
+                        if intent is not None:
+                            result = resolve_agent_result(result, intent, ticket_text)
+                        return gate(result, intent)
                 else:
-                    return AgentResult(action="ESCALATE", reply=HOLDING_REPLY, needs_human=True,
-                                       steps=steps, observations=observations)
+                    result = AgentResult(action="ESCALATE", reply=HOLDING_REPLY, needs_human=True,
+                                         steps=steps, observations=observations)
+                    if intent is not None:
+                        result = resolve_agent_result(result, intent, ticket_text)
+                    return gate(result, intent)
         else:
             name = payload.get("action")
             arguments = payload.get("arguments", {})
