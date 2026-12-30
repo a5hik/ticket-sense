@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 ticket-sense = "ticket_sense:main"
+ticketsense = "ticket_sense:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

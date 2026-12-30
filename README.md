@@ -15,6 +15,20 @@ OpenAI-compatible endpoint and cache responses locally under the system temporar
 
 ## Run
 
+Recommended local development command:
+
+```bash
+uv run uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Package entry point:
+
+```bash
+uv run ticketsense
+```
+
+The hyphenated alias is also available:
+
 ```bash
 uv run ticket-sense
 ```
