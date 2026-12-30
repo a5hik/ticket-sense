@@ -9,6 +9,7 @@ project can be reused without coupling business logic to FastAPI or a live model
 ```text
 src/ticket_sense/
   config.py                 Environment-backed application settings
+  constants.py              Shared model identifiers
   main.py                   FastAPI app factory, HTTP schemas, CLI entry point
   helpers.py                Order tools, policy checks, prompts, agent loop, verifier
   llm.py                    Model caller, cache, retry behavior, test stand-ins

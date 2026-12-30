@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .helpers import LARGE
+from .constants import LARGE
 
 
 @dataclass(frozen=True, slots=True)

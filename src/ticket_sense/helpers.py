@@ -11,6 +11,8 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .constants import LARGE, SMALL
+
 
 TODAY = "2026-12-08"
 ACTIONS = ["SHARE_STATUS", "CANCEL_ORDER", "OFFER_RETURN", "START_REFUND", "ESCALATE", "ASK_ORDER_ID"]
@@ -42,8 +44,6 @@ CATEGORY_OF = {
     "check_cancellation_fee": "CANCEL", "OTHER": "OTHER",
 }
 
-SMALL = "openai/gpt-oss-20b"
-LARGE = "openai/gpt-oss-120b"
 PRICES = {
     SMALL: {"input": 0.17, "output": 0.36},
     LARGE: {"input": 0.33, "output": 0.71},
