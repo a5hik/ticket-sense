@@ -2,10 +2,17 @@ import json
 import unittest
 
 from ticket_sense.config import TicketSenseSettings
+from ticket_sense.constants import LARGE, SMALL
 from ticket_sense.services import TicketSenseService
 
 
 class TicketSenseServiceTests(unittest.TestCase):
+    def test_defaults_follow_the_current_notebook_selection(self) -> None:
+        settings = TicketSenseSettings()
+
+        self.assertEqual(settings.classifier_model, SMALL)
+        self.assertEqual(settings.agent_model, LARGE)
+
     def test_service_composes_classifier_and_agent_with_injected_model(self) -> None:
         calls: list[tuple[str, str]] = []
 
